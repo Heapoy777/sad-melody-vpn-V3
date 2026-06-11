@@ -1,0 +1,212 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Setup Flutter App Environment
+      run: |
+        flutter create --org com.sadmelody my_personal_v2ray
+        cd my_personal_v2ray
+        
+        # បន្ថែម Dependency សម្រាប់ដំណើរការ VPN និងរក្សាទុកលីង (shared_preferences)
+        sed -i '/dependencies:/a \  flutter_v2ray: ^1.2.0\n  shared_preferences: ^2.2.0' pubspec.yaml
+        
+        # បង្កើតកូដផ្ទៃកម្មវិធី SAD MELODY VPN មានប្រឡោះផាសលីង
+        cat << 'EOF' > lib/main.dart
+        import 'package:flutter/material.dart';
+        import 'package:flutter_v2ray/flutter_v2ray.dart';
+        import 'package:shared_preferences/shared_preferences.dart';
+
+        void main() => runApp(const MyV2RayVPN());
+
+        class MyV2RayVPN extends StatelessWidget {
+          const MyV2RayVPN({super.key});
+          @override
+          Widget build(BuildContext context) {
+            return MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: ThemeData.dark().copyWith(
+                scaffoldBackgroundColor: const Color(0xFF0D0E15),
+                primaryColor: const Color(0xFFDEFF9A),
+              ),
+              home: const VPNHome(),
+            );
+          }
+        }
+
+        class VPNHome extends StatefulWidget {
+          const VPNHome({super.key});
+          @override
+          State<VPNHome> createState() => _VPNHomeState();
+        }
+
+        class _VPNHomeState extends State<VPNHome> {
+          bool isConnected = false;
+          String vpnStatus = "DISCONNECTED";
+          late FlutterV2ray v2ray;
+          final TextEditingController _configController = TextEditingController();
+
+          @override
+          void initState() {
+            super.initState();
+            v2ray = FlutterV2ray(onStatusChanged: (status) {
+              setState(() {
+                vpnStatus = status.state.toUpperCase();
+                isConnected = vpnStatus == 'CONNECTED';
+              });
+            });
+            v2ray.initializeV2ray();
+            _loadSavedConfig();
+          }
+
+          void _loadSavedConfig() async {
+            final prefs = await SharedPreferences.getInstance();
+            setState(() {
+              _configController.text = prefs.getString('v2ray_config') ?? '';
+            });
+          }
+
+          void _saveConfig(String value) async {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('v2ray_config', value);
+          }
+
+          void _toggleVPN() async {
+            if (_configController.text.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text("សូមបញ្ចូលលីង V2Ray/Vless របស់អ្នកជាមុនសិន!")),
+              );
+              return;
+            }
+            
+            if (await v2ray.requestPermission()) {
+              if (isConnected) {
+                await v2ray.stopV2ray();
+              } else {
+                _saveConfig(_configController.text);
+                await v2ray.startV2ray(
+                  remark: "SAD MELODY SERVER", 
+                  config: _configController.text
+                );
+              }
+            }
+          }
+
+          @override
+          Widget build(BuildContext context) {
+            return Scaffold(
+              appBar: AppBar(
+                title: const Text('SAD MELODY VPN', style: TextStyle(letterSpacing: 1.5, fontSize: 16, fontWeight: FontWeight.bold)),
+                backgroundColor: Colors.transparent,
+                elevation: 0,
+                centerTitle: true,
+              ),
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const SizedBox(height: 40),
+                    Container(
+                      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 20),
+                      decoration: BoxDecoration(
+                        color: isConnected ? const Color(0xFFDEFF9A).withOpacity(0.1) : Colors.white.withOpacity(0.05),
+                        borderRadius: BorderRadius.circular(30),
+                        border: Border.all(color: isConnected ? const Color(0xFFDEFF9A) : Colors.white12),
+                      ),
+                      child: Text(vpnStatus, style: TextStyle(color: isConnected ? const Color(0xFFDEFF9A) : Colors.redAccent, fontWeight: FontWeight.bold, letterSpacing: 1.5)),
+                    ),
+                    const SizedBox(height: 50),
+                    GestureDetector(
+                      onTap: _toggleVPN,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 300),
+                            width: 200, height: 200,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isConnected ? const Color(0xFFDEFF9A).withOpacity(0.05) : Colors.transparent,
+                              border: Border.all(color: isConnected ? const Color(0xFFDEFF9A) : Colors.white24, width: 2),
+                            ),
+                          ),
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 300),
+                            width: 160, height: 160,
+                            decoration: BoxDecoration(shape: BoxShape.circle, color: isConnected ? const Color(0xFFDEFF9A) : const Color(0xFF1A1D26)),
+                            child: Icon(Icons.power_settings_new_rounded, size: 64, color: isConnected ? Colors.black : const Color(0xFFDEFF9A)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 60),
+                    TextField(
+                      controller: _configController,
+                      maxLines: 3,
+                      decoration: InputDecoration(
+                        hintText: 'ផាស (Paste) លីង Vless:// ឬ V2ray ទីនេះ...',
+                        hintStyle: const TextStyle(color: Colors.white24, fontSize: 13),
+                        filled: true,
+                        fillColor: const Color(0xFF161922),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFDEFF9A), width: 1)),
+                      ),
+                      style: const TextStyle(fontSize: 12, color: Colors.white80),
+                    ),
+                    const SizedBox(height: 20),
+                    const Text("ទម្រង់ App នេះអាចប្តូរលីង Server ខាងក្នុងបានសេរីតាមចិត្ត", style: TextStyle(color: Colors.white38, fontSize: 11)),
+                  ],
+                ),
+              ),
+            );
+          }
+        }
+        EOF
+
+        # បញ្ចូលប្រព័ន្ធសុវត្ថិភាព AndroidManifest
+        cat << 'EOF' > android/app/src/main/AndroidManifest.xml
+        <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+            <application android:label="SAD MELODY VPN" android:icon="@mipmap/ic_launcher">
+                <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:theme="@style/LaunchTheme">
+                    <intent-filter>
+                        <action android:name="android.intent.action.MAIN"/>
+                        <category android:name="android.intent.category.LAUNCHER"/>
+                    </intent-filter>
+                </activity>
+            </application>
+        </manifest>
+        EOF
+
+    - name: Set up Java 17
+      uses: actions/setup-java@v4
+      with:
+        distribution: 'zulu'
+        java-version: '17'
+
+    - name: Set up Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        flutter-version: '3.19.x'
+
+    - name: Build Production APK
+      run: |
+        cd my_personal_v2ray
+        flutter pub get
+        flutter build apk --release
+
+    - name: Upload Finished APK
+      uses: actions/upload-artifact@v4
+      with:
+        name: SAD-MELODY-VPN
+        path: my_personal_v2ray/build/app/outputs/flutter-apk/app-release.apk
+        
